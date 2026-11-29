@@ -3045,6 +3045,41 @@ SpriteMorph.prototype.bounceOffEdge = function () {
 };
 
 
+SpriteMorph.prototype.drawPathData = function (pathData) {
+    // replay the stitch cache stored in the project xml, so the stage
+    // shows the same drawing as before the project got closed
+    var stage = this.parentThatIsA(StageMorph),
+        entry,
+        i;
+
+    if (!stage || !pathData || !pathData.length) {
+        return;
+    }
+
+    for (i = 0; i < pathData.length; i += 1) {
+        entry = pathData[i];
+        if (!entry) {continue; }
+
+        if (entry.cmd === 'move') {
+            if (this.isDown !== !!entry.penDown) {
+                if (entry.penDown) {
+                    this.down();
+                } else {
+                    this.up();
+                }
+            }
+            this.gotoXY(entry.x, entry.y);
+        } else if (entry.cmd === 'color') {
+            this.setColor(entry.color);
+        } else if (entry.cmd === 'pensize') {
+            stage.setPenSize(entry.pensize);
+            stage.turtleShepherd.setPenSize(entry.pensize);
+        }
+    }
+    stage.reRender();
+};
+
+
 
 // ########################################################################
 /* STAGE */
