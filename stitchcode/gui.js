@@ -1819,8 +1819,17 @@ IDE_Morph.prototype.fixLayout = function(situation) {
   this.changed();
 };
 
+IDE_Morph.prototype.blockEmptyExport = function(format) {
+  if (!this.stage.turtleShepherd.isEmpty()) return false;
+  this.showMessage(
+    'Nothing to export as ' + format + ': the design has no stitches yet (run the blocks first).', 3
+  );
+  return true;
+};
+
 // SVG export
 IDE_Morph.prototype.downloadSVG = function() {
+  if (this.blockEmptyExport('SVG')) return;
   svgStr = this.stage.turtleShepherd.toSVG();
   blob = new Blob([svgStr], { type: 'text/plain;charset=utf-8' });
   saveAs(blob, (this.projectName ? this.projectName : 'turtlestitch') + '.svg');
@@ -1828,6 +1837,7 @@ IDE_Morph.prototype.downloadSVG = function() {
 
 // DXF export (R12, AC1009)
 IDE_Morph.prototype.downloadDXF = function() {
+  if (this.blockEmptyExport('DXF')) return;
   dxfStr = this.stage.turtleShepherd.toDXF_r12();
   blob = new Blob([dxfStr]);
   saveAs(blob, (this.projectName ? this.projectName : 'turtlestitch') + '.dxf');
@@ -1835,6 +1845,7 @@ IDE_Morph.prototype.downloadDXF = function() {
 
 // DXF export (R14, AC1014)
 IDE_Morph.prototype.downloadDXFR14 = function() {
+  if (this.blockEmptyExport('DXF')) return;
   dxfStr = this.stage.turtleShepherd.toDXF_r14();
   blob = new Blob([dxfStr]);
   saveAs(blob, (this.projectName ? this.projectName : 'turtlestitch') + '.dxf');
@@ -1842,6 +1853,7 @@ IDE_Morph.prototype.downloadDXFR14 = function() {
 
 // EXP export
 IDE_Morph.prototype.downloadEXP = function() {
+  if (this.blockEmptyExport('EXP')) return;
   expUintArr = this.stage.turtleShepherd.toEXP();
   blob = new Blob([expUintArr], { type: 'application/octet-stream' });
   saveAs(blob, (this.projectName ? this.projectName : 'turtlestitch') + '.exp');
@@ -1849,6 +1861,7 @@ IDE_Morph.prototype.downloadEXP = function() {
 
 // DST export
 IDE_Morph.prototype.downloadDST = function() {
+  if (this.blockEmptyExport('DST')) return;
   var name = this.projectName ? this.projectName : 'turtlestitch';
   expUintArr = this.stage.turtleShepherd.toDST(name);
   blob = new Blob([expUintArr], { type: 'application/octet-stream' });
