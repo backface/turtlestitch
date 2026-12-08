@@ -1204,7 +1204,10 @@ TurtleShepherd.prototype.dxfExport = function(r14) {
 		}
   }
 
-  dxfHead((this.maxX-this.minX)*0.4 > 1000 ? (this.maxX-this.minX)*0.4 : 1000,(this.maxY-this.minY)*0.4 > 1000 ? (this.maxY-this.minY)*0.4 : 1000);
+  // same 0.2 px->mm scale as the line data, so $EXTMAX describes the
+  // actual drawing bounds; the 1000 floor keeps a sane extent for
+  // empty or tiny designs
+  dxfHead((this.maxX-this.minX)*0.2 > 1000 ? (this.maxX-this.minX)*0.2 : 1000,(this.maxY-this.minY)*0.2 > 1000 ? (this.maxY-this.minY)*0.2 : 1000);
   for (i=0; i < this.cache.length; i++) {
   	if (this.cache[i].cmd == "move") {
   	  stitch = this.cache[i];
