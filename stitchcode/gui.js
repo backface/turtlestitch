@@ -1826,9 +1826,16 @@ IDE_Morph.prototype.downloadSVG = function() {
   saveAs(blob, (this.projectName ? this.projectName : 'turtlestitch') + '.svg');
 };
 
-// DXF export
+// DXF export (R12, AC1009)
 IDE_Morph.prototype.downloadDXF = function() {
-  dxfStr = this.stage.turtleShepherd.toDXF();
+  dxfStr = this.stage.turtleShepherd.toDXF_r12();
+  blob = new Blob([dxfStr]);
+  saveAs(blob, (this.projectName ? this.projectName : 'turtlestitch') + '.dxf');
+};
+
+// DXF export (R14, AC1014)
+IDE_Morph.prototype.downloadDXFR14 = function() {
+  dxfStr = this.stage.turtleShepherd.toDXF_r14();
   blob = new Blob([dxfStr]);
   saveAs(blob, (this.projectName ? this.projectName : 'turtlestitch') + '.dxf');
 };
@@ -2408,9 +2415,14 @@ IDE_Morph.prototype.projectMenu = function() {
     'Export current drawing as SVG Vector file'
   );
   menu.addItem(
-    'Export as DXF',
+    'Export as DXF (R12)',
     function() { myself.downloadDXF(); },
-    'Export current drawing as DXF file'
+    'Export current drawing as DXF R12 (AC1009) file'
+  );
+  menu.addItem(
+    'Export as DXF (R14)',
+    function() { myself.downloadDXFR14(); },
+    'Export current drawing as DXF R14 (AC1014) file'
   );
   menu.addItem(
     'Export as PNG',

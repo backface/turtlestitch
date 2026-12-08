@@ -1089,44 +1089,123 @@ TurtleShepherd.prototype.debug_msg = function (st, clear) {
 	document.getElementById("debug").innerHTML = o;
 };
 
-TurtleShepherd.prototype.toDXF = function() {
+TurtleShepherd.prototype.toDXF_r12 = function() {
+  return this.dxfExport(false);
+};
+
+TurtleShepherd.prototype.toDXF_r14 = function() {
+  return this.dxfExport(true);
+};
+
+// shared DXF writer. r12 is the classic AC1009 ASCII layout; r14
+// (AC1014) adds the R13+ object model: subclass markers and handles
+// in the tables and entities, a BLOCKS section and an OBJECTS section
+// with the root and handle dictionaries. Entity handles run from
+// 0x22, the two dictionary objects follow them, $HANDSEED is the
+// first free handle.
+TurtleShepherd.prototype.dxfExport = function(r14) {
   var dxfString = '',
       isFirst = false,
       myself = this,
       i,
       stitch,
-      lastStitch;
-  
-  function dxfHead(maxX=1000,maxY=1000) {
-		dxfString += '  0\nSECTION\n  2\nHEADER\n  9\n$ACADVER\n  1\nAC1009\n  9\n$EXTMIN\n 10\n0.0\n 20\n0.0\n 30\n0.0\n  9\n$EXTMAX\n';	
-		dxfString += ' 10\n';
-		dxfString += maxX.toFixed(1).toString();
-		dxfString += '\n 20\n';
-		dxfString += maxY.toFixed(1).toString();
-		dxfString += '\n 30\n0.0\n  9\n$FILLMODE\n 70\n 0\n  9\n$SPLFRAME\n 70\n 1\n  0\nENDSEC\n';
-		dxfString += '  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n 70\n1\n  0\nLAYER\n  2\n0\n 70\n     0\n 62\n     7\n  6\nCONTINUOUS\n  0\nENDTAB\n  0\nENDSEC\n';
-		dxfString += '  0\nSECTION\n  2\nENTITIES\n';
+      lastStitch,
+      nLines = 0,
+      entityHandle = 0x22;
+
+  // count the lines first: the R14 header needs $HANDSEED, which
+  // depends on how many handles the entities take
+  for (i = 0; i < myself.cache.length; i++) {
+    if (myself.cache[i].cmd == "move") {
+      stitch = myself.cache[i];
+      if (lastStitch && stitch.penDown &&
+          (stitch.x != lastStitch.x || stitch.y != lastStitch.y))
+        nLines++;
+      lastStitch = stitch;
+    }
   }
-	
+  var rootDict = 0x22 + nLines,
+      handleDict = rootDict + 1;
+
+  function hex(n) {
+    return n.toString(16).toUpperCase();
+  }
+
+  function dxfHead(maxX=1000,maxY=1000) {
+		if (!r14) {
+			dxfString += '  0\nSECTION\n  2\nHEADER\n  9\n$ACADVER\n  1\nAC1009\n  9\n$EXTMIN\n 10\n0.0\n 20\n0.0\n 30\n0.0\n  9\n$EXTMAX\n';
+			dxfString += ' 10\n';
+			dxfString += maxX.toFixed(1).toString();
+			dxfString += '\n 20\n';
+			dxfString += maxY.toFixed(1).toString();
+			dxfString += '\n 30\n0.0\n  9\n$FILLMODE\n 70\n 0\n  9\n$SPLFRAME\n 70\n 1\n  0\nENDSEC\n';
+			dxfString += '  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n 70\n1\n  0\nLAYER\n  2\n0\n 70\n     0\n 62\n     7\n  6\nCONTINUOUS\n  0\nENDTAB\n  0\nENDSEC\n';
+			dxfString += '  0\nSECTION\n  2\nENTITIES\n';
+		} else {
+			dxfString += '  0\nSECTION\n  2\nHEADER\n  9\n$ACADVER\n  1\nAC1014\n  9\n$EXTMIN\n 10\n0.0\n 20\n0.0\n 30\n0.0\n  9\n$EXTMAX\n';
+			dxfString += ' 10\n';
+			dxfString += maxX.toFixed(1).toString();
+			dxfString += '\n 20\n';
+			dxfString += maxY.toFixed(1).toString();
+			dxfString += '\n 30\n0.0\n  9\n$INSUNITS\n 70\n4\n  9\n$MEASUREMENT\n 70\n1\n  9\n$FILLMODE\n 70\n0\n  9\n$SPLFRAME\n 70\n1\n';
+			dxfString += '  9\n$HANDSEED\n  5\n' + hex(handleDict + 1) + '\n  0\nENDSEC\n';
+			dxfString += '  0\nSECTION\n  2\nTABLES\n';
+			dxfString += '  0\nTABLE\n  2\nLTYPE\n  5\n5\n330\n0\n100\nAcDbSymbolTable\n 70\n3\n';
+			dxfString += '  0\nLTYPE\n  5\n14\n330\n5\n100\nAcDbSymbolTableRecord\n100\nAcDbLinetypeTableRecord\n  2\nBYBLOCK\n 70\n0\n  3\n\n 72\n65\n 73\n0\n 40\n0.0\n';
+			dxfString += '  0\nLTYPE\n  5\n15\n330\n5\n100\nAcDbSymbolTableRecord\n100\nAcDbLinetypeTableRecord\n  2\nBYLAYER\n 70\n0\n  3\n\n 72\n65\n 73\n0\n  40\n0.0\n';
+			dxfString += '  0\nLTYPE\n  5\n16\n330\n5\n100\nAcDbSymbolTableRecord\n100\nAcDbLinetypeTableRecord\n  2\nCONTINUOUS\n 70\n0\n  3\nSolid line\n 72\n65\n 73\n0\n 40\n0.0\n';
+			dxfString += '  0\nENDTAB\n';
+			dxfString += '  0\nTABLE\n  2\nLAYER\n  5\n2\n330\n0\n100\nAcDbSymbolTable\n 70\n1\n';
+			dxfString += '  0\nLAYER\n  5\n10\n330\n2\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n  2\n0\n 70\n0\n 62\n7\n  6\nCONTINUOUS\n';
+			dxfString += '  0\nENDTAB\n';
+			dxfString += '  0\nTABLE\n  2\nAPPID\n  5\n9\n330\n0\n100\nAcDbSymbolTable\n 70\n1\n';
+			dxfString += '  0\nAPPID\n  5\n12\n330\n9\n100\nAcDbSymbolTableRecord\n100\nAcDbRegAppTableRecord\n  2\nACAD\n 70\n0\n';
+			dxfString += '  0\nENDTAB\n';
+			dxfString += '  0\nTABLE\n  2\nBLOCK_RECORD\n  5\n1\n330\n0\n100\nAcDbSymbolTable\n 70\n2\n';
+			dxfString += '  0\nBLOCK_RECORD\n  5\n1F\n330\n1\n100\nAcDbSymbolTableRecord\n100\nAcDbBlockTableRecord\n  2\n*MODEL_SPACE\n';
+			dxfString += '  0\nBLOCK_RECORD\n  5\n1B\n330\n1\n100\nAcDbSymbolTableRecord\n100\nAcDbBlockTableRecord\n  2\n*PAPER_SPACE\n';
+			dxfString += '  0\nENDTAB\n  0\nENDSEC\n';
+			dxfString += '  0\nSECTION\n  2\nBLOCKS\n';
+			dxfString += '  0\nBLOCK\n  5\n20\n330\n1F\n100\nAcDbEntity\n  8\n0\n100\nAcDbBlockBegin\n  2\n*MODEL_SPACE\n 70\n0\n 10\n0.0\n 20\n0.0\n 30\n0.0\n  3\n*MODEL_SPACE\n';
+			dxfString += '  0\nENDBLK\n  5\n21\n330\n1F\n100\nAcDbEntity\n  8\n0\n100\nAcDbBlockEnd\n';
+			dxfString += '  0\nBLOCK\n  5\n1C\n330\n1B\n100\nAcDbEntity\n 67\n1\n  8\n0\n100\nAcDbBlockBegin\n  2\n*PAPER_SPACE\n 70\n0\n 10\n0.0\n 20\n0.0\n 30\n0.0\n  3\n*PAPER_SPACE\n';
+			dxfString += '  0\nENDBLK\n  5\n1D\n330\n1B\n100\nAcDbEntity\n 67\n1\n  8\n0\n100\nAcDbBlockEnd\n';
+			dxfString += '  0\nENDSEC\n';
+			dxfString += '  0\nSECTION\n  2\nENTITIES\n';
+		}
+  }
+
   function dxfLine(start,end) {
-		dxfString += '  0\nLINE\n  8\n0\n  62\n     150\n';
+		if (r14)
+			dxfString += '  0\nLINE\n  5\n' + hex(entityHandle++) + '\n330\n1F\n100\nAcDbEntity\n';
+		else
+			dxfString += '  0\nLINE\n';
+		dxfString += '  8\n0\n  62\n     150\n';
 		dxfString += ' 10\n';
 		dxfString += ((start.x - myself.minX)*0.2).toFixed(3).toString();
 		dxfString += '\n 20\n';
-		dxfString += ((start.y - myself.minY)*0.2).toFixed(3).toString(); 
+		dxfString += ((start.y - myself.minY)*0.2).toFixed(3).toString();
 		dxfString += '\n 30\n0.0\n 11\n';
 		dxfString += ((end.x - myself.minX)*0.2).toFixed(3).toString();
 		dxfString += '\n 21\n';
-		dxfString += ((end.y - myself.minY)*0.2).toFixed(3).toString(); 
-		dxfString += '\n 31\n0.0\n';		
+		dxfString += ((end.y - myself.minY)*0.2).toFixed(3).toString();
+		dxfString += '\n 31\n0.0\n';
   }
-	
+
   function dxfEnd() {
-		dxfString += '  0\nENDSEC\n  0\nEOF\n';
+		if (r14) {
+			dxfString += '  0\nENDSEC\n';
+			dxfString += '  0\nSECTION\n  2\nOBJECTS\n';
+			dxfString += '  0\nDICTIONARY\n  5\n' + hex(rootDict) + '\n330\n0\n100\nAcDbDictionary\n  3\nACDBHANDLEDICTIONARY\n350\n' + hex(handleDict) + '\n';
+			dxfString += '  0\nACDBHANDLEDICTIONARY\n  5\n' + hex(handleDict) + '\n330\n' + hex(rootDict) + '\n100\nAcDbDictionary\n100\nAcDbHandleDictionary\n 90\n0\n 90\n0\n';
+			dxfString += '  0\nENDSEC\n  0\nEOF\n';
+		} else {
+			dxfString += '  0\nENDSEC\n  0\nEOF\n';
+		}
   }
-	
+
   dxfHead((this.maxX-this.minX)*0.4 > 1000 ? (this.maxX-this.minX)*0.4 : 1000,(this.maxY-this.minY)*0.4 > 1000 ? (this.maxY-this.minY)*0.4 : 1000);
-  for (i=0; i < this.cache.length; i++) {	
+  for (i=0; i < this.cache.length; i++) {
   	if (this.cache[i].cmd == "move") {
   	  stitch = this.cache[i];
   	  if (!isFirst) {
