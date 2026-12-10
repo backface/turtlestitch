@@ -316,7 +316,7 @@ TurtleShepherd.prototype.pushColorChangeNow = function() {
 		return;
 	}
 
-	index = this.colors.findIndex(x => (x.r == c.r && x.b == x.b && x.g == c.g && x.a == c.a) );
+	index = this.colors.findIndex(x => (x.r == c.r && x.b == c.b && x.g == c.g && x.a == c.a) );
 
 	if (index < 0) {
 		index = this.colors.push(this.newColor)-1;
@@ -1097,35 +1097,110 @@ TurtleShepherd.prototype.toDXF_r14 = function() {
   return this.dxfExport(true);
 };
 
+// AutoCAD Color Index (ACI) palette as RGB, to pick the index closest
+// to a thread color: R12/R14 DXF can't store RGB colors (group 420 came
+// with AC1018). 1-9 are the standard colors, 10-249 are 24 hues at five
+// brightness levels in full and half saturation, 250-255 are grays.
+// 7 is drawn black or white depending on the background; it stands in
+// for black here, which has no other index
+TurtleShepherd.prototype.aciColors = (function () {
+  var aci = [null,
+        [255, 0, 0], [255, 255, 0], [0, 255, 0], [0, 255, 255],
+        [0, 0, 255], [255, 0, 255], [0, 0, 0], [128, 128, 128],
+        [192, 192, 192]],
+      values = [255, 204, 153, 127, 76],
+      i, h, v, s, sector, f, p, q, t;
+
+  for (i = 10; i < 250; i++) {
+    h = (Math.floor(i / 10) - 1) * 15 / 60;
+    v = values[Math.floor((i % 10) / 2)];
+    s = i % 2 ? 0.5 : 1;
+    sector = Math.floor(h);
+    f = h - sector;
+    p = Math.round(v * (1 - s));
+    q = Math.round(v * (1 - s * f));
+    t = Math.round(v * (1 - s * (1 - f)));
+    aci.push([
+      [v, t, p], [q, v, p], [p, v, t], [p, q, v], [t, p, v], [v, p, q]
+    ][sector]);
+  }
+  [51, 91, 132, 173, 214, 255].forEach(g => aci.push([g, g, g]));
+  return aci;
+})();
+
+TurtleShepherd.prototype.nearestAci = function (color) {
+  var best = 7, bestDist = Infinity, i, c, d;
+  for (i = 1; i < this.aciColors.length; i++) {
+    c = this.aciColors[i];
+    d = (c[0] - color.r) * (c[0] - color.r) +
+      (c[1] - color.g) * (c[1] - color.g) +
+      (c[2] - color.b) * (c[2] - color.b);
+    if (d < bestDist) {
+      best = i;
+      bestDist = d;
+    }
+  }
+  return best;
+};
+
 // shared DXF writer. r12 is the classic AC1009 ASCII layout; r14
 // (AC1014) adds the R13+ object model: subclass markers and handles
 // in the tables and entities, a BLOCKS section and an OBJECTS section
 // with the root and handle dictionaries. Entity handles run from
-// 0x22, the two dictionary objects follow them, $HANDSEED is the
-// first free handle.
+// 0x22, then come the two dictionary objects and the thread layers,
+// $HANDSEED is the first free handle.
+// Each thread color gets its own layer (THREAD_1, THREAD_2, ... in the
+// order they're first stitched) colored with the nearest ACI color;
+// lines are BYLAYER
 TurtleShepherd.prototype.dxfExport = function(r14) {
   var dxfString = '',
-      isFirst = false,
       myself = this,
       i,
       stitch,
       lastStitch,
+      color,
       nLines = 0,
+      layers = [],
       entityHandle = 0x22;
 
-  // count the lines first: the R14 header needs $HANDSEED, which
-  // depends on how many handles the entities take
+  function isLine(stitch, lastStitch) {
+    return lastStitch && stitch.penDown &&
+      (stitch.x != lastStitch.x || stitch.y != lastStitch.y);
+  }
+
+  // answer the layer for a thread color, adding it on first use
+  function layerFor(color) {
+    var key = color.r + ',' + color.g + ',' + color.b,
+        layer = layers.find(l => l.key == key);
+    if (!layer) {
+      layer = {
+        key: key,
+        name: 'THREAD_' + (layers.length + 1),
+        aci: myself.nearestAci(color)
+      };
+      layers.push(layer);
+    }
+    return layer;
+  }
+
+  // count the lines and collect the layers first: the header needs
+  // them, and in R14 $HANDSEED depends on how many handles they take
+  color = this.defaultColor;
   for (i = 0; i < myself.cache.length; i++) {
-    if (myself.cache[i].cmd == "move") {
+    if (myself.cache[i].cmd == "color" && !myself.ignoreColors) {
+      color = myself.cache[i].color;
+    } else if (myself.cache[i].cmd == "move") {
       stitch = myself.cache[i];
-      if (lastStitch && stitch.penDown &&
-          (stitch.x != lastStitch.x || stitch.y != lastStitch.y))
+      if (isLine(stitch, lastStitch)) {
         nLines++;
+        layerFor(color);
+      }
       lastStitch = stitch;
     }
   }
   var rootDict = 0x22 + nLines,
-      handleDict = rootDict + 1;
+      handleDict = rootDict + 1,
+      firstLayerHandle = handleDict + 1;
 
   function hex(n) {
     return n.toString(16).toUpperCase();
@@ -1139,7 +1214,12 @@ TurtleShepherd.prototype.dxfExport = function(r14) {
 			dxfString += '\n 20\n';
 			dxfString += maxY.toFixed(1).toString();
 			dxfString += '\n 30\n0.0\n  9\n$FILLMODE\n 70\n 0\n  9\n$SPLFRAME\n 70\n 1\n  0\nENDSEC\n';
-			dxfString += '  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n 70\n1\n  0\nLAYER\n  2\n0\n 70\n     0\n 62\n     7\n  6\nCONTINUOUS\n  0\nENDTAB\n  0\nENDSEC\n';
+			dxfString += '  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n 70\n' + (1 + layers.length) + '\n';
+			dxfString += '  0\nLAYER\n  2\n0\n 70\n     0\n 62\n     7\n  6\nCONTINUOUS\n';
+			layers.forEach(layer => {
+				dxfString += '  0\nLAYER\n  2\n' + layer.name + '\n 70\n     0\n 62\n' + layer.aci + '\n  6\nCONTINUOUS\n';
+			});
+			dxfString += '  0\nENDTAB\n  0\nENDSEC\n';
 			dxfString += '  0\nSECTION\n  2\nENTITIES\n';
 		} else {
 			dxfString += '  0\nSECTION\n  2\nHEADER\n  9\n$ACADVER\n  1\nAC1014\n  9\n$EXTMIN\n 10\n0.0\n 20\n0.0\n 30\n0.0\n  9\n$EXTMAX\n';
@@ -1148,15 +1228,18 @@ TurtleShepherd.prototype.dxfExport = function(r14) {
 			dxfString += '\n 20\n';
 			dxfString += maxY.toFixed(1).toString();
 			dxfString += '\n 30\n0.0\n  9\n$INSUNITS\n 70\n4\n  9\n$MEASUREMENT\n 70\n1\n  9\n$FILLMODE\n 70\n0\n  9\n$SPLFRAME\n 70\n1\n';
-			dxfString += '  9\n$HANDSEED\n  5\n' + hex(handleDict + 1) + '\n  0\nENDSEC\n';
+			dxfString += '  9\n$HANDSEED\n  5\n' + hex(firstLayerHandle + layers.length) + '\n  0\nENDSEC\n';
 			dxfString += '  0\nSECTION\n  2\nTABLES\n';
 			dxfString += '  0\nTABLE\n  2\nLTYPE\n  5\n5\n330\n0\n100\nAcDbSymbolTable\n 70\n3\n';
 			dxfString += '  0\nLTYPE\n  5\n14\n330\n5\n100\nAcDbSymbolTableRecord\n100\nAcDbLinetypeTableRecord\n  2\nBYBLOCK\n 70\n0\n  3\n\n 72\n65\n 73\n0\n 40\n0.0\n';
 			dxfString += '  0\nLTYPE\n  5\n15\n330\n5\n100\nAcDbSymbolTableRecord\n100\nAcDbLinetypeTableRecord\n  2\nBYLAYER\n 70\n0\n  3\n\n 72\n65\n 73\n0\n  40\n0.0\n';
 			dxfString += '  0\nLTYPE\n  5\n16\n330\n5\n100\nAcDbSymbolTableRecord\n100\nAcDbLinetypeTableRecord\n  2\nCONTINUOUS\n 70\n0\n  3\nSolid line\n 72\n65\n 73\n0\n 40\n0.0\n';
 			dxfString += '  0\nENDTAB\n';
-			dxfString += '  0\nTABLE\n  2\nLAYER\n  5\n2\n330\n0\n100\nAcDbSymbolTable\n 70\n1\n';
+			dxfString += '  0\nTABLE\n  2\nLAYER\n  5\n2\n330\n0\n100\nAcDbSymbolTable\n 70\n' + (1 + layers.length) + '\n';
 			dxfString += '  0\nLAYER\n  5\n10\n330\n2\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n  2\n0\n 70\n0\n 62\n7\n  6\nCONTINUOUS\n';
+			layers.forEach((layer, n) => {
+				dxfString += '  0\nLAYER\n  5\n' + hex(firstLayerHandle + n) + '\n330\n2\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n  2\n' + layer.name + '\n 70\n0\n 62\n' + layer.aci + '\n  6\nCONTINUOUS\n';
+			});
 			dxfString += '  0\nENDTAB\n';
 			dxfString += '  0\nTABLE\n  2\nAPPID\n  5\n9\n330\n0\n100\nAcDbSymbolTable\n 70\n1\n';
 			dxfString += '  0\nAPPID\n  5\n12\n330\n9\n100\nAcDbSymbolTableRecord\n100\nAcDbRegAppTableRecord\n  2\nACAD\n 70\n0\n';
@@ -1175,12 +1258,12 @@ TurtleShepherd.prototype.dxfExport = function(r14) {
 		}
   }
 
-  function dxfLine(start,end) {
+  // lines take their color from their layer (BYLAYER)
+  function dxfLine(start, end, layer) {
 		if (r14)
-			dxfString += '  0\nLINE\n  5\n' + hex(entityHandle++) + '\n330\n1F\n100\nAcDbEntity\n';
+			dxfString += '  0\nLINE\n  5\n' + hex(entityHandle++) + '\n330\n1F\n100\nAcDbEntity\n  8\n' + layer.name + '\n100\nAcDbLine\n';
 		else
-			dxfString += '  0\nLINE\n';
-		dxfString += '  8\n0\n  62\n     150\n';
+			dxfString += '  0\nLINE\n  8\n' + layer.name + '\n';
 		dxfString += ' 10\n';
 		dxfString += ((start.x - myself.minX)*0.2).toFixed(3).toString();
 		dxfString += '\n 20\n';
@@ -1208,18 +1291,18 @@ TurtleShepherd.prototype.dxfExport = function(r14) {
   // actual drawing bounds; the 1000 floor keeps a sane extent for
   // empty or tiny designs
   dxfHead((this.maxX-this.minX)*0.2 > 1000 ? (this.maxX-this.minX)*0.2 : 1000,(this.maxY-this.minY)*0.2 > 1000 ? (this.maxY-this.minY)*0.2 : 1000);
+  color = this.defaultColor;
+  lastStitch = null;
   for (i=0; i < this.cache.length; i++) {
-  	if (this.cache[i].cmd == "move") {
-  	  stitch = this.cache[i];
-  	  if (!isFirst) {
-              isFirst = true;
-  	  } else {
-  	      if (stitch.penDown && (stitch.x != lastStitch.x || stitch.y != lastStitch.y)) {
-  	          dxfLine(lastStitch,stitch);
-  	      }
-          }
-          lastStitch = stitch;
-  	}
+    if (this.cache[i].cmd == "color" && !this.ignoreColors) {
+      color = this.cache[i].color;
+    } else if (this.cache[i].cmd == "move") {
+      stitch = this.cache[i];
+      if (isLine(stitch, lastStitch)) {
+        dxfLine(lastStitch, stitch, layerFor(color));
+      }
+      lastStitch = stitch;
+    }
   }
   dxfEnd();
   return dxfString;
