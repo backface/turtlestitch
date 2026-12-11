@@ -1870,6 +1870,7 @@ IDE_Morph.prototype.downloadDST = function() {
 
 // PNG export
 IDE_Morph.prototype.downloadPNG = function() {
+  if (this.blockEmptyExport('PNG')) return;
   var name = this.projectName ? this.projectName : 'turtlestitch';
 
   dataURL = this.stage.turtleShepherd.toPNG(name);
