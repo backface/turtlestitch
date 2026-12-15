@@ -143,6 +143,7 @@ IDE_Morph.prototype.createPalette = function(forSearching) {
       ScrollFrameMorph.prototype.adjustScrollBars.call(this);
       myself.categories.refresh();
     };
+  }
 
     vScrollAction = this.palette.vBar.action;
     this.palette.vBar.action = function(num) {
@@ -1801,6 +1802,7 @@ IDE_Morph.prototype.fixLayout = function(situation) {
       this.stageHandle.fixLayout();
       this.paletteHandle.fixLayout();
     }
+  }
 
     if (this.spriteEditor.isVisible) {
       this.spriteEditor.setLeft(this.paletteWidth + padding);
