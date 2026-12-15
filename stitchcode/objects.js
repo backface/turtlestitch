@@ -26,7 +26,8 @@ SpriteMorph.prototype.categories =
         'operators',
         'variables',
         'colors',
-        'other',        
+        'other',     
+        'playground',			
         'lists',        
     ];
     
@@ -43,6 +44,7 @@ SpriteMorph.prototype.blockColor = {
     variables : new Color(243, 118, 29),
     lists : new Color(217, 77, 17),
     other: new Color(150, 150, 150),
+	playground : new Color(119,100,36),		
     colors : new Color(207, 74, 217),
 };
 
@@ -187,9 +189,12 @@ SpriteMorph.prototype.addJumpLine = function(x1, y1, x2, y2) {
 		stage.myJumpLines.add(line);
     }
 
-	// draw as dashed smeshline
+	// draw as dashed smeshline, grey after a trim (the thread is cut,
+	// so the jump leaves no thread on the fabric)
     if (true) {
-		color = new THREE.Color("rgb(255,0,0)");
+		color = stage.turtleShepherd.trimmed
+			? new THREE.Color("rgb(150,150,150)")
+			: new THREE.Color("rgb(255,0,0)");
 		var geometry = this.cache.findGeometry('meshline', [x1,y1,x2,y2, color, 0.8]);
 		if (!geometry) {
 			geometry = new THREE.Geometry();
@@ -216,10 +221,104 @@ SpriteMorph.prototype.addJumpLine = function(x1, y1, x2, y2) {
 		material.transparent = true;
 		var mesh = new THREE.Mesh( g.geometry, material );
 		mesh.visible = !StageMorph.prototype.hideJumps;
+		mesh.userData = {
+			jump: true,
+			cacheIndex: stage.turtleShepherd.cache.length - 1,
+			trimmed: stage.turtleShepherd.trimmed
+		};
 		stage.myJumpLines.add(mesh);
 	}
 
     this.reRender();
+};
+
+// a small cross where the thread gets cut, shown with the jumps:
+// red for a trim block, orange for a trim added on export
+SpriteMorph.prototype.addTrimMarker = function(x, y, auto = false) {
+    var stage = this.parentThatIsA(StageMorph),
+        size = 10, // 2 mm
+        color = new THREE.Color(auto ? "rgb(255,140,0)" : "rgb(255,0,0)"),
+        material = this.cache.findMaterial(color, 0.9),
+        geometry = this.cache.findGeometry('trimMarker', [size]);
+
+    if (!material) {
+        material = new THREE.MeshBasicMaterial(
+            { color: color, side: THREE.DoubleSide, opacity: 0.9 });
+        material.transparent = true;
+        this.cache.addMaterial(material);
+    }
+    if (!geometry) {
+        geometry = new THREE.PlaneGeometry(size, size / 6, 1, 1);
+        this.cache.addGeometry('trimMarker', geometry, [size]);
+    }
+
+    [45, -45].forEach(function (angle) {
+        var bar = new THREE.Mesh(geometry, material);
+        bar.rotation.z = angle * Math.PI / 180;
+        bar.position.set(x, y, 0.02);
+        bar.visible = !StageMorph.prototype.hideJumps;
+        bar.userData = {autoTrim: auto};
+        stage.myJumpLines.add(bar);
+    });
+    this.reRender();
+};
+
+// a small diamond at a tie stitch, shown with the jumps: red for a tie
+// in the design, orange for one added on export
+SpriteMorph.prototype.addTieMarker = function(x, y, auto = false) {
+    var stage = this.parentThatIsA(StageMorph),
+        size = 4,
+        color = new THREE.Color(auto ? "rgb(255,140,0)" : "rgb(255,0,0)"),
+        material = this.cache.findMaterial(color, 0.9),
+        geometry = this.cache.findGeometry('trimMarker', [size, size]),
+        mark;
+
+    if (!material) {
+        material = new THREE.MeshBasicMaterial(
+            { color: color, side: THREE.DoubleSide, opacity: 0.9 });
+        material.transparent = true;
+        this.cache.addMaterial(material);
+    }
+    if (!geometry) {
+        geometry = new THREE.PlaneGeometry(size, size, 1, 1);
+        this.cache.addGeometry('trimMarker', geometry, [size, size]);
+    }
+    mark = new THREE.Mesh(geometry, material);
+    mark.rotation.z = Math.PI / 4;
+    mark.position.set(x, y, 0.02);
+    mark.visible = !StageMorph.prototype.hideJumps;
+    mark.userData = {autoTrim: auto};
+    stage.myJumpLines.add(mark);
+    this.reRender();
+};
+
+// show a trim added on export: orange cross, tie marks as set and the
+// jumps after it grey. jumps are the run's jump meshes, by default
+// found among the latest ones
+SpriteMorph.prototype.showAutoTrim = function(run, jumps) {
+    var stage = this.parentThatIsA(StageMorph),
+        children = stage.myJumpLines.children,
+        grey = new THREE.Color("rgb(150,150,150)"),
+        i, data;
+
+    if (!jumps) {
+        jumps = [];
+        for (i = children.length - 1; i >= 0; i--) {
+            data = children[i].userData;
+            if (data.jump) {
+                if (data.cacheIndex < run.start) break;
+                if (data.cacheIndex <= run.endIndex) jumps.push(children[i]);
+            }
+        }
+    }
+    jumps.forEach(mesh => mesh.material.uniforms.color.value.copy(grey));
+    this.addTrimMarker(run.last.x, run.last.y, true);
+    if (StageMorph.prototype.tieBeforeTrim) {
+        this.addTieMarker(run.last.x, run.last.y, true);
+    }
+    if (StageMorph.prototype.tieAfterTrim && run.next) {
+        this.addTieMarker(run.next.x, run.next.y, true);
+    }
 };
 
 SpriteMorph.prototype.addStitchPoint = function(x2, y2) {
@@ -434,19 +533,18 @@ SpriteMorph.prototype.tatamiStitch = function (width=100, interval=30, center=fa
 }
 
 SpriteMorph.prototype.trimStitch = function (on = true) {
-  var myself = this;
-	var penState = myself.isDown;
-  var runState = myself.isRunning;
-  var stitchState = myself.stitchtype;
-  myself.stitchtype = 0;
-	myself.isDown = false;
-  myself.isRunning = false;
-	myself.forward(2);
-	myself.forward(-4);
-	myself.forward(2);
-  myself.stitchtype = stitchState;
-	myself.isDown = penState;
-  myself.isRunning = runState;
+  // recorded as a trim command, each export format writes its own
+  // (DST: three consecutive jumps, EXP: trim record)
+  // optionally tie off first, so the cut thread can't unravel
+  var stage = this.parentThatIsA(StageMorph);
+  if (!stage) return;
+  if (StageMorph.prototype.tieBeforeTrim &&
+      stage.turtleShepherd.steps > 0 && !stage.turtleShepherd.trimmed) {
+    this.tieStitch();
+  }
+  if (stage.turtleShepherd.addTrim()) {
+    this.addTrimMarker(this.xPosition(), this.yPosition());
+  }
 }
 
 SpriteMorph.prototype.jumpStitch = function (on = true) {
@@ -460,6 +558,11 @@ SpriteMorph.prototype.jumpStitch = function (on = true) {
 		stage.turtle.material.opacity = 0.7;
 	}
     this.reRender();
+}
+
+// the playground's "jump stitch" block, which defaults to off
+SpriteMorph.prototype.jumpStitchOff = function (on = false) {
+	this.jumpStitch(on);
 }
 
 SpriteMorph.prototype.tieStitch = function () {
@@ -476,6 +579,18 @@ SpriteMorph.prototype.tieStitch = function () {
   myself.stitchtype = stitchState;
   myself.isDown = penState;
   myself.isRunning = runState;
+  if (myself.parentThatIsA(StageMorph)) {
+    myself.addTieMarker(myself.xPosition(), myself.yPosition());
+  }
+}
+
+SpriteMorph.prototype.tieInAfterTrim = function (direction) {
+  // tie in along the first stitch after a trim, so the loose thread
+  // end gets locked
+  var heading = this.heading;
+  this.setHeading(direction);
+  this.tieStitch();
+  this.setHeading(heading);
 }
 
 SpriteMorph.prototype.origForward = SpriteMorph.prototype.forward;
@@ -848,16 +963,19 @@ SpriteMorph.prototype.doMoveForward = function (steps) {
     // setTimeout(() => stage.reRender(), 10)
 
     var isFirst = this.parentThatIsA(StageMorph).turtleShepherd.isEmpty();
+    var tieIn = this.isDown && StageMorph.prototype.tieAfterTrim &&
+      stage.turtleShepherd.trimmed;
 		warn = stage.turtleShepherd.moveTo(
 			oldx, oldy,
 			this.xPosition(), this.yPosition(),
 			this.isDown );
+		var autoTrim = stage.turtleShepherd.lastAutoTrim;
 
 		if (this.isDown) {
 			this.addStitch(oldx, oldy, this.xPosition(), this.yPosition(), this.heading);
 			this.addStitchPoint(this.xPosition(), this.yPosition());
       if (warn && !stage.turtleShepherd.ignoreWarning) {
-				this.addDensityPoint(this.xPosition(), this.yPosition());
+				this.addDensityPoint(warn[0], warn[1]);
 			}
 			if (isFirst || this.lastJumped ) {
 				this.addStitchPoint(oldx,oldy);
@@ -868,6 +986,12 @@ SpriteMorph.prototype.doMoveForward = function (steps) {
       this.lastJumped = true;
 		}
 		stage.moveTurtle(this.xPosition(), this.yPosition());
+		if (autoTrim) {
+			this.showAutoTrim(autoTrim);
+		}
+		if (tieIn) {
+			this.tieInAfterTrim(dist >= 0 ? this.heading : this.heading - 180);
+		}
 	}
 }
 
@@ -946,18 +1070,22 @@ SpriteMorph.prototype.gotoXY = function (x, y, justMe, noShadow) {
       // dont' stitch if is zero value length
       // - shoud we filter out all noShadows?
       // if (!noShadow && dist > 1) {
+      var tieIn = this.isDown && StageMorph.prototype.tieAfterTrim &&
+        stage.turtleShepherd.trimmed && dist > 1;
+      var autoTrim = null;
       if (dist > 1) {
         warn = this.parentThatIsA(StageMorph).turtleShepherd.moveTo(
           oldx, oldy,
           this.xPosition(), this.yPosition(),
           this.isDown );
+        autoTrim = stage.turtleShepherd.lastAutoTrim;
       }
 
 			if (this.isDown) {
 				this.addStitch(oldx, oldy, this.xPosition(), this.yPosition(), angle);
 				this.addStitchPoint(this.xPosition(), this.yPosition());
 				if (warn && !stage.turtleShepherd.ignoreWarning) {
-					this.addDensityPoint(this.xPosition(), this.yPosition());
+					this.addDensityPoint(warn[0], warn[1]);
 				}
 
 				if (this.parentThatIsA(StageMorph).turtleShepherd.isEmpty() || this.lastJumped)
@@ -968,6 +1096,12 @@ SpriteMorph.prototype.gotoXY = function (x, y, justMe, noShadow) {
 				this.lastJumped = true;
 			}
 			stage.moveTurtle(this.xPosition(), this.yPosition());
+			if (autoTrim) {
+				this.showAutoTrim(autoTrim);
+			}
+			if (tieIn) {
+				this.tieInAfterTrim(angle);
+			}
 		}
 
 		this.setHeading(oldheading);
@@ -1086,12 +1220,9 @@ SpriteMorph.prototype.drawTextScale = function (text, scale, trim) {
 		var penState = myself.isDown;
 		myself.isDown = false;
     if (trim) {
-      myself.gotoXY(x+2, y+2);
-      myself.gotoXY(x-2, y-2);
-      myself.gotoXY(x, y);
-    } else {
-      myself.gotoXY(x, y);
+      myself.trimStitch();
     }
+    myself.gotoXY(x, y);
 
 		//lf.gotoXY(x+2, y+2);
 		//myself.gotoXY(x, y);
@@ -1511,6 +1642,245 @@ SpriteMorph.prototype.zoomOut = function () {
     stage.renderer.changed = true;
 };
 
+SpriteMorph.prototype.fillShape = function(spacing, angle) {
+    spacing = Math.max(1, +spacing || 40);
+    angle   = +angle || 0;
+
+    var STITCH_LEN = 4; // fill stitch length in stage units
+
+    // ---- 1. Reconstruct pen-down runs from shepherd cache ----
+    var stage = this.parentThatIsA(StageMorph);
+    var cache = stage.turtleShepherd.cache;
+    var runs = [], currentRun = null, prevPt = null;
+    for (var i = 0; i < cache.length; i++) {
+        var e = cache[i];
+        if (e.cmd !== 'move') continue;
+        var pt = {x: e.x, y: e.y};
+        if (e.penDown) {
+            if (!currentRun) currentRun = prevPt ? [{x: prevPt.x, y: prevPt.y}, pt] : [pt];
+            else currentRun.push(pt);
+        } else {
+            if (currentRun && currentRun.length >= 2) runs.push(currentRun);
+            currentRun = null;
+        }
+        prevPt = pt;
+    }
+    if (currentRun && currentRun.length >= 2) runs.push(currentRun);
+
+    var closedPolys = runs.filter(function(run) {
+        if (run.length < 3) return false;
+        var f = run[0], l = run[run.length - 1];
+        return Math.sqrt((l.x-f.x)*(l.x-f.x)+(l.y-f.y)*(l.y-f.y)) < spacing;
+    });
+    if (!closedPolys.length)
+        throw new Error('fill: no closed outline found — draw a closed shape first');
+
+    // ---- 2. Find closed polygon containing the turtle ----
+    var tx = this.xPosition(), ty = this.yPosition();
+    function pip(px, py, pts) {
+        var inside = false, n = pts.length;
+        for (var i = 0, j = n-1; i < n; j = i++) {
+            var xi=pts[i].x, yi=pts[i].y, xj=pts[j].x, yj=pts[j].y;
+            if (((yi>py)!==(yj>py)) && (px<(xj-xi)*(py-yi)/(yj-yi)+xi)) inside=!inside;
+        }
+        return inside;
+    }
+    var poly = null;
+    for (var p = 0; p < closedPolys.length; p++) {
+        if (pip(tx, ty, closedPolys[p])) { poly = closedPolys[p]; break; }
+    }
+    if (!poly) throw new Error('fill: turtle is not inside any closed shape');
+
+    // ---- 3. Simplify outline with iterative Douglas-Peucker ----
+    // The stitch-point polygon has vertices every ~STITCH_LEN apart, producing
+    // micro-concavities that cause spurious scan-line crossings. DP removes the
+    // noise while preserving genuine shape features (beak, feet, notches).
+    function dpSimplify(pts, tol) {
+        if (pts.length <= 2) return pts.slice();
+        var keep = new Array(pts.length).fill(false);
+        keep[0] = keep[pts.length-1] = true;
+        var stack = [[0, pts.length-1]];
+        while (stack.length) {
+            var iv = stack.pop(), a = iv[0], b = iv[1];
+            if (b - a <= 1) continue;
+            var x0=pts[a].x, y0=pts[a].y, dx=pts[b].x-x0, dy=pts[b].y-y0;
+            var chord = Math.sqrt(dx*dx+dy*dy);
+            var maxD=0, maxI=a+1;
+            for (var ii=a+1; ii<b; ii++) {
+                var d = chord < 1e-10
+                    ? Math.sqrt((pts[ii].x-x0)*(pts[ii].x-x0)+(pts[ii].y-y0)*(pts[ii].y-y0))
+                    : Math.abs(dy*(pts[ii].x-x0)-dx*(pts[ii].y-y0))/chord;
+                if (d > maxD) { maxD=d; maxI=ii; }
+            }
+            if (maxD > tol) {
+                keep[maxI] = true;
+                stack.push([a, maxI]);
+                stack.push([maxI, b]);
+            }
+        }
+        return pts.filter(function(_,ii){ return keep[ii]; });
+    }
+
+    // Remove repeated closing vertex so DP gets a proper open polyline.
+    var open = poly.slice();
+    var pf=open[0], pl=open[open.length-1];
+    if (Math.sqrt((pl.x-pf.x)*(pl.x-pf.x)+(pl.y-pf.y)*(pl.y-pf.y)) < STITCH_LEN*2)
+        open.pop();
+    var spoly = dpSimplify(open, STITCH_LEN);
+
+    // ---- 4. Rotate simplified polygon so scan lines are horizontal ----
+    function rot(x, y, deg) {
+        var r=deg*Math.PI/180, c=Math.cos(r), s=Math.sin(r);
+        return {x: c*x-s*y, y: s*x+c*y};
+    }
+    var rpoly = spoly.map(function(pt) { return rot(pt.x, pt.y, -angle); });
+    var minX=Infinity, maxX=-Infinity, minY=Infinity, maxY=-Infinity;
+    rpoly.forEach(function(pt) {
+        if(pt.x<minX)minX=pt.x; if(pt.x>maxX)maxX=pt.x;
+        if(pt.y<minY)minY=pt.y; if(pt.y>maxY)maxY=pt.y;
+    });
+
+    // ---- 5. Scan-line intersection ----
+    function intersect(y, pts) {
+        var xs=[], n=pts.length;
+        for (var i=0, j=n-1; i<n; j=i++) {
+            var x1=pts[j].x, y1=pts[j].y, x2=pts[i].x, y2=pts[i].y;
+            if ((y1<=y&&y2>y)||(y2<=y&&y1>y)) xs.push(x1+(y-y1)*(x2-x1)/(y2-y1));
+        }
+        xs.sort(function(a,b){return a-b;});
+        return xs;
+    }
+
+    // ---- 6. Build scan-line segments (tatami boustrophedon) ----
+    var segs = [];
+    var rowNum = 0;
+    for (var sy=minY+spacing*0.5; sy<=maxY; sy+=spacing, rowNum++) {
+        var xs = intersect(sy, rpoly);
+        var taOff = (rowNum%2===0) ? 0 : STITCH_LEN*0.5;
+        for (var k=0; k+1<xs.length; k+=2) {
+            if (xs[k+1]-xs[k] < 1) continue;
+            segs.push({
+                fromX: (rowNum%2===0) ? xs[k]+taOff : xs[k+1]-taOff,
+                toX:   (rowNum%2===0) ? xs[k+1]     : xs[k],
+                sy: sy, row: rowNum, id: segs.length
+            });
+        }
+    }
+    if (!segs.length) return;
+
+    // ---- 7. Build segment adjacency graph ----
+    // Two segments on adjacent rows are connected when their centers both fall
+    // within the same scan-line span at the midpoint y. This correctly handles
+    // topology changes (merges/splits) without traversing boundary stitches.
+    var adjList = segs.map(function(){ return []; });
+    var rowMap = {};
+    segs.forEach(function(s,i){ (rowMap[s.row]=rowMap[s.row]||[]).push(i); });
+    segs.forEach(function(si, i) {
+        (rowMap[si.row+1]||[]).forEach(function(j) {
+            var sj = segs[j];
+            var mxs = intersect((si.sy+sj.sy)*0.5, rpoly);
+            var ciX=(si.fromX+si.toX)*0.5, cjX=(sj.fromX+sj.toX)*0.5;
+            for (var m=0; m+1<mxs.length; m+=2) {
+                if (ciX>=mxs[m]-1 && ciX<=mxs[m+1]+1 &&
+                    cjX>=mxs[m]-1 && cjX<=mxs[m+1]+1) {
+                    adjList[i].push(j); adjList[j].push(i); break;
+                }
+            }
+        });
+    });
+
+    // ---- 8. Find connected components via union-find ----
+    var ufP = segs.map(function(_,i){ return i; });
+    function ufFind(x) {
+        while(ufP[x]!==x){ ufP[x]=ufP[ufP[x]]; x=ufP[x]; } return x;
+    }
+    adjList.forEach(function(nbrs,i){
+        nbrs.forEach(function(j){ ufP[ufFind(i)]=ufFind(j); });
+    });
+    var compMap = {};
+    segs.forEach(function(_,i){ var r=ufFind(i); (compMap[r]=compMap[r]||[]).push(i); });
+    var components = Object.values(compMap);
+    components.sort(function(a,b){ return b.length-a.length; }); // largest first
+
+    // ---- 9. DFS traversal ordering within each component ----
+    // Iterative DFS from the topmost segment. Pushing neighbors in reverse order
+    // causes the first listed neighbor to be visited next — this naturally
+    // produces Eulerian-like traversal: all the way down one side of a concave
+    // shape, then back up the other, eliminating cross-region jumps.
+    var visited = segs.map(function(){ return false; });
+    var traversalOrder = [];
+    components.forEach(function(comp) {
+        var startI = comp.reduce(function(best, ci) {
+            return segs[ci].row < segs[best].row ? ci : best;
+        }, comp[0]);
+        var stack = [startI];
+        while (stack.length) {
+            var ci = stack.pop();
+            if (visited[ci]) continue;
+            visited[ci] = true;
+            traversalOrder.push(ci);
+            var nbrs = adjList[ci];
+            for (var k=nbrs.length-1; k>=0; k--) {
+                if (!visited[nbrs[k]]) stack.push(nbrs[k]);
+            }
+        }
+    });
+
+    // ---- 10. Pen-up/down decision ----
+    // Cross-component moves are always jumps. Within a component, stitch if
+    // the midpoint of the diagonal lies inside the simplified polygon.
+    function canConnect(x0, y0, x1, y1) {
+        var midX=(x0+x1)*0.5, midY=(y0+y1)*0.5;
+        var xs = intersect(midY, rpoly);
+        for (var k=0; k+1<xs.length; k+=2)
+            if (midX>=xs[k]-STITCH_LEN && midX<=xs[k+1]+STITCH_LEN) return true;
+        return false;
+    }
+    var segComp = new Array(segs.length);
+    components.forEach(function(comp,ci){ comp.forEach(function(si){ segComp[si]=ci; }); });
+
+    // ---- 11. Execute ----
+    var savedIsDown        = this.isDown;
+    var savedIsRunning     = this.isRunning;
+    var savedStitchType    = this.stitchtype;
+    var savedStitchOptions = Object.assign({}, this.stitchoptions || {});
+    this.stitchtype    = 0;
+    this.isRunning     = true;
+    this.stitchoptions = {length: STITCH_LEN, autoadjust: true};
+
+    var prevToX=null, prevToY=null, prevSegI=-1;
+    var myself = this;
+    traversalOrder.forEach(function(si) {
+        var seg  = segs[si];
+        var from = rot(seg.fromX, seg.sy, angle);
+        var to   = rot(seg.toX,   seg.sy, angle);
+
+        myself.isDown = prevSegI >= 0
+            && segComp[prevSegI] === segComp[si]
+            && canConnect(prevToX, prevToY, seg.fromX, seg.sy);
+        myself.gotoXY(from.x, from.y);
+        myself.isDown = true;
+        myself.gotoXY(to.x, to.y);
+
+        prevToX=seg.toX; prevToY=seg.sy; prevSegI=si;
+    });
+
+    this.isDown        = savedIsDown;
+    this.isRunning     = savedIsRunning;
+    this.stitchtype    = savedStitchType;
+    this.stitchoptions = savedStitchOptions;
+};
+
+SpriteMorph.prototype.setTurboMode = function (bool) {
+    var ide = this.parentThatIsA(IDE_Morph);
+    if (!ide) return;
+    if (bool) {
+        ide.startFastTracking();
+    } else {
+        ide.stopFastTracking();
+    }
+};
+
 
 //SpriteMorph.prototype.thumbnail = function (extentPoint) {};
 //SpriteMorph.prototype.drawNew = function () { this.hide() }
@@ -1894,6 +2264,15 @@ SpriteMorph.prototype.primitiveBlocks = function () {
         defaults: [true]
     };
 
+    myPrimitiveBlocks.jumpStitchOff =
+    {
+		    only: SpriteMorph,
+        type: 'command',
+        spec: 'jump stitch %b',
+        category: 'embroidery',
+        defaults: [false]
+    };
+	
     myPrimitiveBlocks.trimStitch =
     {
 		    only: SpriteMorph,
@@ -1903,6 +2282,23 @@ SpriteMorph.prototype.primitiveBlocks = function () {
     };
 
 	  // more blocks
+
+    myPrimitiveBlocks.fillShape =
+    {
+        only: SpriteMorph,
+        type: 'command',
+        spec: 'fill spacing %n angle %n',
+        category: 'embroidery',
+        defaults: [10, 15]
+    };
+
+    myPrimitiveBlocks.setTurboMode =
+    {
+        type: 'command',
+        spec: 'turbo mode %b',
+        category: 'other',
+        defaults: [true]
+    };
 
     myPrimitiveBlocks.zoomToFit =
     {
@@ -2193,6 +2589,7 @@ SpriteMorph.prototype.blockTemplates = function (
         blocks.push(block('ZStitch'));
         blocks.push(block('satinStitch'));
         blocks.push(block('tatamiStitch'));
+        blocks.push(block('fillShape'));
         blocks.push('-');
         blocks.push('-');
         blocks.push(block('jumpStitch'));
@@ -2200,6 +2597,8 @@ SpriteMorph.prototype.blockTemplates = function (
         blocks.push(block('trimStitch'));
 
   } else if (cat === 'other') {
+        blocks.push(block('setTurboMode'));
+        blocks.push('-');
         blocks.push(block('zoomToFit'));
         blocks.push(block('zoomIn'));
         blocks.push(block('zoomOut'));
@@ -2509,7 +2908,112 @@ SpriteMorph.prototype.blockTemplates = function (
             blocks.push(block('doShowTable'));
         }
 		
- 	}
+ 	} else if (cat === 'playground') {
+		blocks.push(block('resetAll'));
+		blocks.push('-');
+        blocks.push(block('runningStitch'));
+		blocks.push('-');
+        blocks.push(block('forward'));
+        blocks.push('-');
+        blocks.push(block('turn'));
+        blocks.push(block('turnLeft'));
+        blocks.push('-');
+        blocks.push(block('setHeading'));	
+        blocks.push('-');
+        blocks.push('-');
+        blocks.push(block('gotoXY'));		
+        blocks.push(block('arcRight'));
+        blocks.push(block('arcLeft'));
+        blocks.push('-');				
+		blocks.push(block('doRepeat'));
+		blocks.push('-');	
+		blocks.push(block('jumpStitch'));	
+		blocks.push(block('jumpStitchOff'));	
+        blocks.push('-');
+        blocks.push(block('reportVariadicSum'));
+        blocks.push(block('reportDifference'));
+        blocks.push(block('reportVariadicProduct'));
+        blocks.push(block('reportQuotient'));
+        blocks.push(block('reportPower'));		
+		
+		blocks.push('=');
+		
+
+		var titleText = new TextMorph(localize('Examples:'));
+		titleText.fontSize = 12;
+		titleText.setColor(this.paletteTextColor);
+		titleText.isDraggable = false;
+		blocks.push(titleText);
+		blocks.push('-');
+		
+
+		var myself = this;
+		// the palette is built and cached before this sprite is part of
+		// the IDE at startup, resourceURL doesn't need an IDE instance
+		var ide = IDE_Morph.prototype;
+
+		if (ide) {
+			var playgroundListUrl = ide.resourceURL('stitchcode/Examples/playground/PLAYGROUND');
+			console.log(playgroundListUrl);
+			
+
+			var xhr = new XMLHttpRequest();
+			xhr.open('GET', playgroundListUrl, false); 
+			try {
+				xhr.send();
+				if (xhr.status === 200) {
+					var lines = xhr.responseText.split('\n');
+					for (var i = 0; i < lines.length; i++) {
+						var line = lines[i].trim();
+						if (line === '' || line.startsWith('#')) continue;
+						
+
+						var parts = line.split(',');
+						if (parts.length >= 2) {
+							var buttonText = parts[0].trim();
+							var projectFile = parts[1].trim();
+							
+
+							var projectButton = new PushButtonMorph(
+								null,
+								(function(file, btnText) {
+									return function() {
+										myself.loadPlaygroundProject(file, btnText);
+									};
+								})(projectFile, buttonText),
+								buttonText
+							);
+							projectButton.userMenu = function() {
+								var menu = new MenuMorph(this);
+								menu.addItem('help...', 'showHelp');
+								return menu;
+							};
+							projectButton.selector = 'loadPlaygroundProject';
+							projectButton.showHelp = BlockMorph.prototype.showHelp;
+							projectButton.isDraggable = false;
+							projectButton.hint = localize('Load project: ') + buttonText;
+							blocks.push(projectButton);
+						}
+					}
+				} else {
+					console.log('Failed to load playground list, status: ' + xhr.status);
+					var errorText = new TextMorph(localize('Failed to load examples'));
+					errorText.fontSize = 10;
+					errorText.setColor(new Color(255, 100, 100));
+					errorText.isDraggable = false;
+					blocks.push(errorText);
+				}
+			} catch(e) {
+				console.log('Failed to load playground list: ' + e);
+				var errorText = new TextMorph(localize('Failed to load examples'));
+				errorText.fontSize = 10;
+				errorText.setColor(new Color(255, 100, 100));
+				errorText.isDraggable = false;
+				blocks.push(errorText);
+			}
+		}		
+		
+	}
     return blocks;
 };
 
@@ -2752,12 +3256,39 @@ StageMorph.prototype.clearAll = function () {
     this.renderer.clear();
 };
 
+StageMorph.prototype.refreshAutoTrims = function () {
+    // redraw the trims added on export after their settings changed
+    var sprite = this.children.find(c => c instanceof SpriteMorph),
+        red = new THREE.Color("rgb(255,0,0)"),
+        grey = new THREE.Color("rgb(150,150,150)"),
+        byIndex = {},
+        i, child;
+
+    for (i = this.myJumpLines.children.length - 1; i >= 0; i--) {
+        child = this.myJumpLines.children[i];
+        if (child.userData.autoTrim) {
+            this.myJumpLines.remove(child);
+        } else if (child.userData.jump) {
+            child.material.uniforms.color.value.copy(child.userData.trimmed ? grey : red);
+            (byIndex[child.userData.cacheIndex] =
+                byIndex[child.userData.cacheIndex] || []).push(child);
+        }
+    }
+    this.turtleShepherd.updateAutoTrims().forEach(run => {
+        var jumps = [], k;
+        for (k = run.start; k <= run.endIndex; k++) {
+            if (byIndex[k]) jumps.push(...byIndex[k]);
+        }
+        if (sprite) sprite.showAutoTrim(run, jumps);
+    });
+    this.reRender();
+};
+
 StageMorph.prototype.initRenderer = function () {
     var myself = this;
 
     console.log("set up renderer");
-    // console.log(this.penTrails().isRetinaEnabled)
-    
+
     if(!this.renderer) {
       if (Detector.webgl) {
           this.renderer = new THREE.WebGLRenderer({
@@ -2783,6 +3314,10 @@ StageMorph.prototype.initRenderer = function () {
         myself.hasBackgroundImage ? 0.0 : 1);
         myself.reRender();
       }
+
+      // render at device resolution on retina/HiDPI displays
+      this.renderer.setPixelRatio(this.trailsPixelRatio());
+      this.renderer.setSize(this.extent().x, this.extent().y);
 
       this.renderer.setBackgroundColor(StageMorph.prototype.backgroundColor);
       
@@ -2974,8 +3509,8 @@ StageMorph.prototype.initCamera = function () {
               distance = boundingSphere.radius;
 
           if(distance > 0) {
-            var width = Math.max(myself.width(), 480),
-                height = Math.max(myself.height(), 360);
+            var width = Math.max(myself.width(), 480) / myself.scale,
+                height = Math.max(myself.height(), 360) / myself.scale;
 
             this.zoomFactor = Math.max(width / distance, height / distance) * 0.90;
             this.applyZoom();
@@ -3235,10 +3770,23 @@ StageMorph.prototype.getIsXRay = function () {
 StageMorph.prototype.clearPenTrails = nop;
 
 StageMorph.prototype.penTrails = function () {
+    // the pen trails canvas is owned by the three.js renderer.
+    // Don't use newCanvas() here: with retina support enabled, Snap's
+    // canvas width/height setters grab a 2D context, which prevents
+    // three.js from creating a WebGL context on the same canvas.
+    // Opt this canvas out of Snap's retina scaling (own property, no
+    // side effects) - the renderer handles the pixel ratio itself,
+    // see trailsPixelRatio()
     if (!this.trailsCanvas) {
-        this.trailsCanvas = newCanvas(this.dimensions, true);
+        this.trailsCanvas = document.createElement('canvas');
+        this.trailsCanvas._isRetinaEnabled = false;
     }
     return this.trailsCanvas;
+};
+
+StageMorph.prototype.trailsPixelRatio = function () {
+    // must match the ratio Snap uses for the world canvas
+    return isRetinaEnabled() ? Math.ceil(window.devicePixelRatio || 1) : 1;
 };
 
 // StageMorph drawing
@@ -3249,7 +3797,8 @@ StageMorph.prototype.drawOn = function (ctx, rect) {
     // we do not need to render the original canvas anymore because
     // we have removed sprites and backgrounds
 
-    var rectangle, area, delta, src, w, h, sl, st;
+    var rectangle, area, delta, src, w, h, sl, st,
+        ratio = this.renderer.getPixelRatio();
     if (!this.isVisible) {
         return null;
     }
@@ -3279,12 +3828,14 @@ StageMorph.prototype.drawOn = function (ctx, rect) {
         // we only draw pen trails!
         ctx.save();
         try {
+            // pen trails are rendered at device resolution,
+            // source coordinates are in device pixels
             ctx.drawImage(
                 this.penTrails(),
-                sl,
-                st,
-                w,
-                h,
+                sl * ratio,
+                st * ratio,
+                w * ratio,
+                h * ratio,
                 area.left(),
                 area.top(),
                 w,
@@ -3367,7 +3918,7 @@ function Cache () {
 
 Cache.prototype.init = function () {
     this.materials = [];
-    this.geometries = { stitch: [], stitchPoint: [], densityPoint: [], circle: [], plane: [], meshline: [] };
+    this.geometries = { stitch: [], stitchPoint: [], densityPoint: [], circle: [], plane: [], meshline: [], trimMarker: [] };
 };
 
 Cache.prototype.clear = function () {
@@ -3464,4 +4015,73 @@ StageMorph.prototype.mouseClickLeft = function () {
                      this.children,
                      morph => morph instanceof SpriteMorph);
     return sprite.receiveUserInteraction('clicked');
+};
+
+SpriteMorph.prototype.loadPlaygroundProject = function(projectFile, buttonText) {
+    var myself = this;
+    var ide = this.parentThatIsA(IDE_Morph);
+    var stage = this.parentThatIsA(StageMorph);
+    
+    if (!ide) {
+        console.log('IDE not found');
+        return;
+    }
+    
+    var projectUrl = ide.resourceURL('stitchcode/Examples/playground', projectFile);
+	
+	console.log(projectUrl);
+    
+    var confirmDialog = new DialogBoxMorph();
+    confirmDialog.labelString = localize('Load Example');
+    confirmDialog.createLabel();
+    
+    var confirmText = new TextMorph(
+        localize('Load') + '"' + buttonText + '"?' + localize('This will replace your current project.'),
+        confirmDialog.fontSize,
+        confirmDialog.fontStyle,
+        true,
+        false,
+        'center'
+    );
+    confirmDialog.addBody(confirmText);
+    
+    confirmDialog.addButton('ok', 'OK'); 
+    confirmDialog.addButton('cancel', 'Cancel');	
+	
+	confirmDialog.ok = function() {
+        
+		confirmDialog.destroy();
+        var loadingMsg = ide.showMessage('Loading ' + buttonText + '...');
+
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', projectUrl, true);
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState === 4) {
+                if (loadingMsg) loadingMsg.destroy();
+                
+                if (xhr.status === 200) {
+                    try {
+						console.log(xhr.responseText);
+                        ide.rawOpenProjectString(xhr.responseText, true);
+                        ide.showMessage(buttonText + ' loaded!', 2);
+                    } catch(e) {
+                        console.log('Error opening project: ' + e);
+                        ide.showMessage('Error loading project: ' + e, 3);
+                    }
+                } else {
+                    console.log('Failed to load project: ' + projectUrl);
+                    ide.showMessage('Failed to load project: ' + projectFile, 3);
+                }
+            }
+        };
+        xhr.onerror = function() {
+            if (loadingMsg) loadingMsg.destroy();
+            ide.showMessage('Network error loading project', 3);
+        };
+        xhr.send();
+    };
+    
+    
+    confirmDialog.fixLayout();
+    confirmDialog.popUp(myself.world());
 };
