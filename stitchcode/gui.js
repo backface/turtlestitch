@@ -518,6 +518,11 @@ IDE_Morph.prototype.rawOpenProjectString = function(str, noPrims) {
   this.stage.turtleShepherd.clear();
   this.stage.reRender();
 
+  // redraw the stage from the stitch path saved in the project xml
+  if (this.currentSprite) {
+    this.currentSprite.resetAll();
+    this.currentSprite.drawPathData(this.pathData || []);
+  }
 };
 
 IDE_Morph.prototype.originalToggleRetina = IDE_Morph.prototype.toggleRetina;

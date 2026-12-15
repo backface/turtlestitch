@@ -46,8 +46,25 @@ Project.prototype.addDefaultScene = function () {
     this.scenes.add(scene);
 };
 
+Project.prototype.getPathDataAsJSON = function () {
+    // answer the stitch cache of the first scene's stage as a JSON string,
+    // or an empty string when there is nothing on the stage yet
+    var scene = this.scenes.at(1),
+        shepherd = scene && scene.stage && scene.stage.turtleShepherd;
+
+    if (!shepherd || !shepherd.cache || !shepherd.cache.length) {
+        return '';
+    }
+    try {
+        return JSON.stringify(shepherd.cache);
+    } catch (error) {
+        return '';
+    }
+};
+
 Project.prototype.toXML = function (serializer) {
-    var thumbdata;
+    var thumbdata,
+        pathData;
 
     // thumb data catch cross-origin tainting exception when using SVG costumes
     try {
@@ -55,6 +72,10 @@ Project.prototype.toXML = function (serializer) {
     } catch (error) {
         thumbdata = null;
     }
+
+    // save the stage's stitch path, so opening the project can restore
+    // the drawing without running the program again
+    pathData = this.getPathDataAsJSON();
 
     return serializer.format(
         '<project name="@" app="@" version="@">' +
@@ -64,6 +85,7 @@ Project.prototype.toXML = function (serializer) {
             '<creator>$</creator>\n' +
             '<origCreator>$</origCreator>\n' +
             '<origName>$</origName>\n' +
+            (pathData ? '<pathData>@</pathData>\n' : '') +
             '</project>',
         this.name || localize('Untitled'),
         serializer.app,
@@ -74,7 +96,8 @@ Project.prototype.toXML = function (serializer) {
         serializer.store(this.scenes.itemsArray()),
         this.creator || '',
         this.origCreator || '',
-        this.origName || ''
+        this.origName || '',
+        pathData || ''
     );
 };
 
@@ -86,6 +109,7 @@ SnapSerializer.prototype.loadProjectModel = function (xmlNode, ide, remixID) {
     app = appInfo ? appInfo.split(' ')[0] : null,
     appVersion = appInfo ? parseFloat(appInfo.split(' ')[1]) || 0 : 0,
     scenesModel = xmlNode.childNamed('scenes'),
+    pathDataModel,
     project = new Project();
 
     if (ide && app && app !== this.app.split(' ')[0]) {
@@ -104,11 +128,27 @@ SnapSerializer.prototype.loadProjectModel = function (xmlNode, ide, remixID) {
     project.creator =  project_model.project.childNamed('creator') ? project_model.project.childNamed('creator').contents : ""
     project.origCreator =  project_model.project.childNamed('origCreator') ? project_model.project.childNamed('origCreator').contents : ""
 
+    // restore the stitch path of the stage, it gets replayed in
+    // IDE_Morph.prototype.rawOpenProjectString
+    project.pathData = [];
+    pathDataModel = project_model.project.childNamed('pathData');
+    if (pathDataModel && pathDataModel.contents) {
+        try {
+            project.pathData = JSON.parse(pathDataModel.contents) || [];
+        } catch (error) {
+            project.pathData = [];
+        }
+        if (!Array.isArray(project.pathData)) {
+            project.pathData = [];
+        }
+    }
+
     ide.projectName = project.name;
     //ide.projectNotes = project.notes || '';
     ide.origName = project.origName || '';
     ide.origCreator = project.origCreator || '';
     ide.creator = project.creator || '';
+    ide.pathData = project.pathData;
 
     if (scenesModel) {
         if (scenesModel.attributes.select) {
