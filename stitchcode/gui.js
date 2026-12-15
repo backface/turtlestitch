@@ -1,4 +1,4 @@
-VERSION = "2.11.6-dev"
+VERSION = "2.11.6"
 
 // get debug mode
 url = new URL(window.location.href);
