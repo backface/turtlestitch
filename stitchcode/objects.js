@@ -2934,7 +2934,8 @@ SpriteMorph.prototype.blockTemplates = function (
         blocks.push(block('reportDifference'));
         blocks.push(block('reportVariadicProduct'));
         blocks.push(block('reportQuotient'));
-        blocks.push(block('reportPower'));		
+        blocks.push(block('reportPower'));	
+		blocks.push(block('reportRandom'));
 		
 		blocks.push('=');
 		
